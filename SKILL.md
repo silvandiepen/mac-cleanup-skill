@@ -84,12 +84,16 @@ Groups: `xcode`, `simulators`, `npm`, `caches`, `trash`, `adobe`, `docker`, `bre
 
 Some of the largest wins cannot be scripted safely. Surface them as recommendations:
 
-- **Duplicate simulator runtimes.** `xcrun simctl runtime list` shows installed disk
-  images; `/System/Library/AssetsV2/com_apple_MobileAsset_iOSSimulatorRuntime` holds
-  the *installer* DMGs for the same runtimes. Both can be 8 GB+ each.
-  Delete old runtimes with `xcrun simctl runtime delete <build>`.
+- **Duplicate simulator runtimes.** One runtime is stored two or three times: the
+  downloaded MobileAsset, an unpacked cryptex bundle, and the expanded mounted volume,
+  plus a dyld cache. `simctl runtime list` reports only the first of these, so a runtime
+  it calls "7.9G" can occupy 27–38 GB. Run `xcrun simctl runtime list -v` to see the
+  layers, and read `references/targets.md` before deleting — `simctl runtime delete`
+  does **not** reliably remove the MobileAsset, and the leftover needs root to clear.
 - **Unused simulator devices.** `xcrun simctl delete unavailable` is safe. Beyond that,
-  each device is 1–2 GB; deleting a device destroys its installed apps and data.
+  each device is 1–2 GB; deleting a device destroys its installed apps and data. Delete
+  them one at a time: a device wedged in `Shutting Down` hangs `simctl delete` forever
+  and will block every deletion queued behind it (see `references/targets.md`).
 - **Another user account.** Often the single largest bucket. Only the account owner or
   an admin with sudo can measure it.
 - **iCloud Drive / Photos.** Optimised storage may already be handling it; deleting

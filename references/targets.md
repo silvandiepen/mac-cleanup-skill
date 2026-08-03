@@ -28,7 +28,7 @@ What is safe to delete on macOS, what regenerates, and what only looks reclaimab
 | Item | How to inspect | Notes |
 |---|---|---|
 | Simulator runtimes | `xcrun simctl runtime list` | 8 GB+ each. Delete with `xcrun simctl runtime delete <build>`. Keep the ones you actually build against. |
-| Simulator runtime installer DMGs | `du -sh /System/Library/AssetsV2/com_apple_MobileAsset_iOSSimulatorRuntime` | The *source images* for runtimes already installed under `/Library/Developer/CoreSimulator/Volumes` — the same runtime stored twice. Removing a runtime via `simctl` is the supported way to clear both. |
+| Simulator runtime installer DMGs | `du -sh /System/Library/AssetsV2/com_apple_MobileAsset_iOSSimulatorRuntime` | The *source images* for runtimes installed under `/Library/Developer/CoreSimulator/Volumes` — the same runtime stored twice. `simctl runtime delete` is supposed to remove both, but **verify**: see "orphaned MobileAssets" below. |
 | Simulator devices | `xcrun simctl list devices` | ~1–2 GB each. `xcrun simctl delete unavailable` is always safe. Deleting a live device destroys its installed apps and data. |
 | `/Applications` | `du -h -d1 /Applications` | Adobe CC suites are commonly 20 GB+. Xcode is 3–15 GB. |
 | Another user account | needs sudo | Frequently the largest single bucket, and invisible without it. |
@@ -48,6 +48,68 @@ What is safe to delete on macOS, what regenerates, and what only looks reclaimab
 | `/System/Volumes/Preboot` | Boot data for every installed system. Removing it can make the Mac unbootable. |
 | `/Library/Developer/CommandLineTools` | Deletable, but reinstalling is a large download and breaks builds meanwhile. |
 | Anything under `/System` | SIP-protected and load-bearing. |
+
+## A simulator runtime is stored two or three times over
+
+This is usually the single biggest surprise on a developer Mac. `simctl runtime list -v`
+shows the layers. For an older "Cryptex Disk Image" runtime:
+
+```
+/System/Library/AssetsV2/.../<sha>.asset/AssetData/*.dmg        8.5 GB  downloaded installer
+  → /Library/Developer/CoreSimulator/Cryptex/Images/bundle/...  8.2 GB  unpacked intermediate
+    → /Library/Developer/CoreSimulator/Volumes/iOS_<build>      18 GB   expanded, what sims use
+  + /Library/Developer/CoreSimulator/Caches/dyld/<host>/...     3.5 GB  shared cache
+```
+
+Newer "Patchable Cryptex Disk Image" runtimes skip the middle layer, so they cost the
+asset plus the mounted volume plus the dyld cache.
+
+One iOS runtime can therefore occupy 27–38 GB while `simctl runtime list` reports it as
+"7.9G". Trust the layers, not the summary.
+
+### Orphaned MobileAssets after deleting a runtime
+
+`simctl runtime delete <id>` removes the mounted volume, the cryptex bundle, and the
+dyld cache — and it takes a `--keep-asset` flag implying it removes the MobileAsset too.
+**It does not always.** Observed on macOS 26 with an older Cryptex-kind runtime: the
+runtime vanished from `simctl runtime list`, but its 8.5 GB asset stayed behind.
+
+Always verify afterwards, and match assets to runtimes by build number rather than by
+guessing from the hashed directory name:
+
+```sh
+A=/System/Library/AssetsV2/com_apple_MobileAsset_iOSSimulatorRuntime
+for d in "$A"/*.asset; do
+  echo "--- $(basename "$d") ---"
+  /usr/libexec/PlistBuddy -c Print "$d/Info.plist" 2>/dev/null \
+    | grep -Ei "SimulatorVersion|Build"
+  du -sh "$d"
+done
+xcrun simctl runtime list        # anything here that is NOT listed is orphaned
+```
+
+Removing an orphaned asset needs root (the tree is owned by `_nsurlsessiond`):
+
+```sh
+sudo rm -rf "$A/<hash>.asset"
+```
+
+`mobileassetd` reconciles its database on the next query, so no further cleanup is needed.
+
+### Wedged simulators block deletion
+
+A device stuck in `Shutting Down` makes `simctl delete` hang indefinitely — with no
+timeout and no error. macOS has no `timeout(1)`, so wrapping the call does not help.
+Clear the wedge instead:
+
+```sh
+pkill -f "<device-udid>"
+killall -9 com.apple.CoreSimulator.CoreSimulatorService   # auto-restarts
+xcrun simctl delete <device-udid>
+```
+
+Deleting devices one at a time, rather than in a single loop, keeps one wedged device
+from blocking every deletion behind it.
 
 ## Rough order of return
 
